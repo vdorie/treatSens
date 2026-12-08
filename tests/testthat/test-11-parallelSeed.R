@@ -2,9 +2,8 @@ context("treatSens seeded parallel runs")
 
 ## The foreach workers are separate processes, so set.seed in the main process
 ## does not reach them: each task is given its own stream and sets it when it
-## starts. These tests pin that two identical parallel calls agree exactly, and
-## that the serial path, which draws from the main process's stream, is as it
-## was before the streams existed. The last tests pin that a parallel call,
+## starts. The serial path takes the same streams, so these tests pin that two
+## identical calls agree exactly at any core count, serial included. The last tests pin that a parallel call,
 ## however it ends, stops its workers and leaves a sequential foreach backend.
 
 rngStreams <- treatSens:::rngStreams
@@ -144,14 +143,14 @@ test_that("withRNGStream draws from its stream and leaves the process's own gene
   expect_identical(RNGkind()[1L], "Wichmann-Hill")
 })
 
-test_that("treatSens without cores gives the draws it always has", {
-  ## recorded before the streams were added, as hexadecimal floats so they are exact
-  expected <- as.numeric(c("0x1.02089f74c3581p-1", "0x1.5db9f7f8db749p+0", "0x1.02089f74c3581p-1",
-                           "0x1.94fe57a637c71p-2", "0x1.02089f74c3581p-1", "-0x1.9f700611eb1c9p-3",
-                           "0x1.02089f74c3581p-1", "0x1.437f60df2c54dp+0", "0x1.02089f74c3581p-1",
-                           "0x1.a0ff33801d6d3p-2", "0x1.02089f74c3581p-1", "-0x1.22a8082487d52p-2",
-                           "0x1.02089f74c3581p-1", "0x1.4c7c1167c5fedp+0", "0x1.02089f74c3581p-1",
-                           "0x1.05b63281a599bp-1", "0x1.02089f74c3581p-1", "-0x1.439d533b3d1d4p-2"))
+test_that("treatSens without cores gives the draws of the per-cell streams", {
+  ## recorded from a run on two cores, as hexadecimal floats so they are exact
+  expected <- as.numeric(c("0x1.02089f74c3581p-1", "0x1.4db67b158b024p+0", "0x1.02089f74c3581p-1",
+                           "0x1.14a8cb59ad50ep-2", "0x1.02089f74c3581p-1", "-0x1.7b0f92fd62361p-3",
+                           "0x1.02089f74c3581p-1", "0x1.6acdec47626cp+0", "0x1.02089f74c3581p-1",
+                           "0x1.8ced9f9bd0c88p-2", "0x1.02089f74c3581p-1", "-0x1.42217f53f2653p-2",
+                           "0x1.02089f74c3581p-1", "0x1.59795d2a00b6ap+0", "0x1.02089f74c3581p-1",
+                           "0x1.8dc75ed9d7676p-2", "0x1.02089f74c3581p-1", "-0x1.e77ed43cbaa63p-3"))
   fit <- fitBinary(core = NULL)
   expect_identical(fitBinary(core = NULL)$tau, fit$tau)
 
@@ -163,6 +162,36 @@ test_that("treatSens without cores gives the draws it always has", {
   skip_on_cran()
   skip_if_not(grepl("^aarch64-apple-darwin", R.version$platform), "exact values were recorded on arm64 macOS")
   expect_identical(as.vector(fit$tau), expected)
+})
+
+test_that("a serial run leaves the caller's generator as the parallel one does", {
+  oldKind <- RNGkind()
+  on.exit(restoreRNG(oldKind))
+  RNGkind("Wichmann-Hill")
+  fitBinary(core = NULL)
+  after <- .Random.seed
+  expect_identical(RNGkind()[1L], "Wichmann-Hill")
+  ## the generator is as the work before the grid left it: a second run starts from the same state
+  fitBinary(core = NULL)
+  expect_identical(.Random.seed, after)
+})
+
+test_that("serial and parallel runs give the same numbers, for every kind of fit", {
+  skipUnlessCluster()
+  skip_if_not(packageVersion("testthat") >= "3.2.0")
+  oldKind <- RNGkind()
+  on.exit(restoreRNG(oldKind))
+
+  same <- function(fit, ...) {
+    parallel <- fit(core = 2)
+    expect_true(all(is.finite(parallel$tau)))
+    expect_identical(fit(core = NULL)[c("tau", "se.tau")], parallel[c("tau", "se.tau")])
+    expect_identical(fit(core = 1)[c("tau", "se.tau")], parallel[c("tau", "se.tau")])
+  }
+  same(fitBinary)
+  same(fitContinuous)
+  same(fitMLM)
+  same(fitBinaryMLM)
 })
 
 test_that("one core is the serial run, as the documentation says", {
@@ -360,7 +389,7 @@ test_that("an error of the binary-U sampler or of the models fit with its draw i
   expect_identical(samplerCalls$n, length(steps))
 })
 
-test_that("an error that every draw gives surfaces after the bound, with its message", {
+test_that("a draw that fails the bound in a row is NA, with a warning naming the cell and the last error", {
   skip_if_not(packageVersion("testthat") >= "3.2.0")
 
   bound <- treatSens:::maxDrawFailures
@@ -376,12 +405,30 @@ test_that("an error that every draw gives surfaces after the bound, with its mes
                           stop("sampler failed")
                         },
                         .package = "treatSens")
-  expect_error(cell$fit(), "sampler failed")
+  fit <- cell$fit()
+  expect_true(is.na(fit$sens.coef))
+  expect_match(fit$failure, "sampler failed")
   expect_identical(calls$n, bound)
-  ## from the public function too
+
+  ## from the public function: every draw is NA, the run finishes, and each draw warns once
   calls$n <- 0L
-  expect_error(fitBinaryMLM(core = NULL), "sampler failed")
-  expect_identical(calls$n, bound)
+  warnings <- character()
+  fit <- withCallingHandlers(
+    suppressMessages(treatSens.MLM(Y ~ Z + X1 + X2 + (1 | g), data = binMLMData, trt.family = binomial(link = "probit"),
+                                   grid.dim = c(2, 2), nsim = 2, iter.j = 1, standardize = FALSE, zero.loc = "full",
+                                   core = NULL)),
+    warning = function(w) {
+      warnings <<- c(warnings, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+  expect_true(all(is.na(fit$tau)))
+  nDraws <- length(fit$tau)
+  expect_identical(nDraws, 12L)
+  expect_identical(calls$n, bound * nDraws)
+  failed <- grep("is NA: the draw of U failed", warnings, value = TRUE)
+  expect_length(failed, nDraws)
+  expect_true(all(grepl("zeta.y = .* and zeta.z = .*sampler failed", failed)))
+  expect_length(unique(failed), nDraws)
 
   ## the models fit with the draws, when no draw can be fit
   calls$n <- 0L
@@ -391,8 +438,19 @@ test_that("an error that every draw gives surfaces after the bound, with its mes
                           stop("model failed")
                         },
                         .package = "treatSens")
-  expect_error(cell$fit(), "model failed")
+  fit <- cell$fit()
+  expect_true(is.na(fit$sens.coef))
+  expect_match(fit$failure, "model failed")
   expect_identical(calls$n, bound)
+})
+
+test_that("failed draws come back from the cells and are warned for in the main process, one each", {
+  ## cells are fit from the last (h = ngrid) to the first; the second of these has a failed draw 2
+  failures <- list(c(NA, NA), c(NA, "boom"))
+  grid.dim <- c(2L, 1L)
+  expect_warning(treatSens:::warnFailedDraws(failures, 2L, grid.dim, zetaY = 0.25, zetaZ = c(1, 2)),
+                 "draw 2 of the grid cell with zeta.y = 0.25 and zeta.z = 2 is NA.*boom")
+  expect_silent(treatSens:::warnFailedDraws(list(c(NA_character_, NA_character_)), 1L, c(1L, 1L), 0, 0))
 })
 
 test_that("the treatment model failing on a draw is drawn again, with the draws it failed on", {

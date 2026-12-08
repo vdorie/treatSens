@@ -334,13 +334,40 @@ treatSens.MLM <- function(formula,         #formula: assume treatment is 1st ter
     } 
   }
 
-  if (!is.null(core) && U.model == "binomial"){
+  if (U.model == "binomial") {
     ngrid = grid.dim[2]*grid.dim[1]
     #one random stream per cell, from the seed alone, so a cell's draws do not depend on its worker
+    #or on whether the cells run in one process or several
     streams <- rngStreams(seed, ngrid)
     h = NULL #included for R CMD check
     stream = NULL #included for R CMD check
-    out.foreach <- foreach::"%dopar%"(foreach::foreach(h=ngrid:1,stream=streams[ngrid:1],.combine=cbind,.verbose=F),{
+    if (is.null(core)) {
+      cells <- vector("list", ngrid)
+      for (h in ngrid:1) {
+        cells[[ngrid - h + 1L]] <- withRNGStream(streams[[h]], {
+          j=grid.dim[1]-(h-1)%%grid.dim[1]
+          i=grid.dim[2]-((h-1)-(h-1)%%grid.dim[1])/grid.dim[1]
+          zY = zetaY[i]
+          zZ = zetaZ[j]
+          control.fit$p = NULL
+          out <- matrix(NA,8,nsim)
+          failure <- rep(NA_character_, nsim)
+          for(k in 1:nsim){
+            fit.sens <- fit.treatSens.mlm(sensParam, Y, Z, Y.res, Z.res, X, W, zY, zZ, v_Y, v_Z, theta, control.fit)
+            if (!is.null(fit.sens$failure)) failure[k] <- fit.sens$failure
+            out[1,k] <- fit.sens$sens.coef
+            out[2,k] <- fit.sens$sens.se
+            out[3,k] <- fit.sens$zeta.y
+            out[4,k] <- fit.sens$zeta.z
+            out[5,k] <- fit.sens$zy.se
+            out[6,k] <- fit.sens$zz.se
+            out[7,k] <- fit.sens$resp.sigma2
+            out[8,k] <- fit.sens$trt.sigma2
+          }
+          list(out = out, failure = failure)
+        })
+      }
+    } else cells <- foreach::"%dopar%"(foreach::foreach(h=ngrid:1,stream=streams[ngrid:1],.verbose=F),{
       withRNGStream(stream, {
         j=grid.dim[1]-(h-1)%%grid.dim[1]
         i=grid.dim[2]-((h-1)-(h-1)%%grid.dim[1])/grid.dim[1]
@@ -349,8 +376,10 @@ treatSens.MLM <- function(formula,         #formula: assume treatment is 1st ter
         zZ = zetaZ[j]
         control.fit$p = NULL
         out <- matrix(NA,8,nsim)
+        failure <- rep(NA_character_, nsim)
         for(k in 1:nsim){
           fit.sens <- fit.treatSens.mlm(sensParam, Y, Z, Y.res, Z.res, X, W, zY, zZ, v_Y, v_Z, theta, control.fit)
+          if (!is.null(fit.sens$failure)) failure[k] <- fit.sens$failure
        #   control.fit$p = fit.sens$p
           out[1,k] <- fit.sens$sens.coef
           out[2,k] <- fit.sens$sens.se
@@ -361,9 +390,12 @@ treatSens.MLM <- function(formula,         #formula: assume treatment is 1st ter
           out[7,k] <- fit.sens$resp.sigma2
           out[8,k] <- fit.sens$trt.sigma2
         }
-        out
+        list(out = out, failure = failure)
       })
     })
+    #workers cannot warn the caller, so the failed draws come back with the results
+    out.foreach <- do.call(cbind, lapply(cells, `[[`, "out"))
+    warnFailedDraws(lapply(cells, `[[`, "failure"), ngrid, grid.dim, zetaY, zetaZ)
     out1 <- out2 <- out3 <- out4 <- out5 <- out6 <- out7 <- out8 <- numeric(ngrid*nsim)
     out1 <- out.foreach[1,]
     out2 <- out.foreach[2,]
@@ -384,7 +416,7 @@ treatSens.MLM <- function(formula,         #formula: assume treatment is 1st ter
     trt.s2[,,] <- aperm(out8,c(3,2,1))[,,]
   } else {
     #one random stream per cell and draw, from the seed alone, so a draw does not depend on its worker
-    if(!is.null(core)) streams <- rngStreams(seed, grid.dim[1]*grid.dim[2]*nsim)
+    streams <- rngStreams(seed, grid.dim[1]*grid.dim[2]*nsim)
     stream = NULL #included for R CMD check
     for(i in grid.dim[2]:1) {
       for(j in grid.dim[1]:1) {
@@ -397,8 +429,8 @@ treatSens.MLM <- function(formula,         #formula: assume treatment is 1st ter
           
           for(k in 1:nsim){
 
-            fit.sens <-
-              fit.treatSens.mlm(sensParam, Y, Z, Y.res, Z.res, X, W, zY, zZ, v_Y, v_Z, theta, control.fit)
+            fit.sens <- withRNGStream(streams[[(cell-1)*nsim+k]],
+              fit.treatSens.mlm(sensParam, Y, Z, Y.res, Z.res, X, W, zY, zZ, v_Y, v_Z, theta, control.fit))
             
           #  control.fit$p = fit.sens$p
 
@@ -527,9 +559,29 @@ fit.treatSens.mlm.u <- function(Y, Z, X, W, U, zetaY, zetaZ, control.fit) {
 maxDrawFailures <- 30L
 
 ## the result of a fit that gave no usable draw
-naFit <- function(p = NULL)
-  list(sens.coef = NA, sens.se = NA, zeta.y = NA, zeta.z = NA, zy.se = NA, zz.se = NA,
-       resp.sigma2 = NA, trt.sigma2 = NA, p = p)
+naFit <- function(p = NULL, failure = NULL)
+{
+  fit <- list(sens.coef = NA, sens.se = NA, zeta.y = NA, zeta.z = NA, zy.se = NA, zz.se = NA,
+              resp.sigma2 = NA, trt.sigma2 = NA, p = p)
+  if (!is.null(failure)) fit$failure <- failure
+  fit
+}
+
+## One warning for each draw of U that failed maxDrawFailures times in a row and is NA,
+## naming its grid cell and the last error. failures has one character vector per
+## cell, in the order the cells are fit (h = ngrid down to 1), NA for a draw that did not fail.
+warnFailedDraws <- function(failures, ngrid, grid.dim, zetaY, zetaZ)
+{
+  for (index in seq_along(failures)) {
+    h <- ngrid - index + 1L
+    j <- grid.dim[1] - (h - 1L) %% grid.dim[1]
+    i <- grid.dim[2] - ((h - 1L) - (h - 1L) %% grid.dim[1]) / grid.dim[1]
+    for (k in which(!is.na(failures[[index]])))
+      warning("draw ", k, " of the grid cell with zeta.y = ", signif(zetaY[i], 4L), " and zeta.z = ",
+              signif(zetaZ[j], 4L), " is NA: the draw of U failed ", maxDrawFailures,
+              " times in a row, the last time with: ", failures[[index]][k], call. = FALSE)
+  }
+}
 
 fit.treatSens.mlm <- function(sensParam, Y, Z, Y.res, Z.res, X, W, zetaY, zetaZ, v_Y, v_Z, theta, control.fit) {
   resp.family = control.fit$resp.family
@@ -597,8 +649,7 @@ fit.treatSens.mlm <- function(sensParam, Y, Z, Y.res, Z.res, X, W, zetaY, zetaZ,
       if (inherits(result, "try-error")) {
         n.fail <- n.fail + 1L
         if (n.fail >= maxDrawFailures)
-          stop(conditionMessage(attr(result, "condition")), " (the last of ", n.fail,
-               " failed draws of U in a row)", call. = FALSE)
+          return(naFit(failure = conditionMessage(attr(result, "condition"))))
       } else {
         n.fail <- 0L
         if (!is.null(result)) return(result)

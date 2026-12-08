@@ -315,13 +315,39 @@ treatSens <- function(formula,         #formula: assume treatment is 1st term on
     } 
   }
 
-  if(!is.null(core) & U.model=="binomial"){
+  if (U.model == "binomial") {
     ngrid = grid.dim[2]*grid.dim[1]
     #one random stream per cell, from the seed alone, so a cell's draws do not depend on its worker
+    #or on whether the cells run in one process or several
     streams <- rngStreams(seed, ngrid)
     h = NULL #included for R CMD check
     stream = NULL #included for R CMD check
-    out.foreach <- foreach::"%dopar%"(foreach::foreach(h=ngrid:1,stream=streams[ngrid:1],.combine=cbind,.verbose=F),{
+    if (is.null(core)) {
+      out.foreach <- NULL
+      for (h in ngrid:1) {
+        out.foreach <- cbind(out.foreach, withRNGStream(streams[[h]], {
+          j=grid.dim[1]-(h-1)%%grid.dim[1]
+          i=grid.dim[2]-((h-1)-(h-1)%%grid.dim[1])/grid.dim[1]
+          zY = zetaY[i]
+          zZ = zetaZ[j]
+          control.fit$p = NULL
+          out <- matrix(NA,8,nsim)
+          for(k in 1:nsim){
+            fit.sens <- fit.treatSens(sensParam, Y, Z, Y.res, Z.res, X, zY, zZ, v_Y, v_Z, theta, control.fit)
+            control.fit$p = fit.sens$p
+            out[1,k] <- fit.sens$sens.coef
+            out[2,k] <- fit.sens$sens.se
+            out[3,k] <- fit.sens$zeta.y
+            out[4,k] <- fit.sens$zeta.z
+            out[5,k] <- fit.sens$zy.se
+            out[6,k] <- fit.sens$zz.se
+            out[7,k] <- fit.sens$resp.sigma2
+            out[8,k] <- fit.sens$trt.sigma2
+          }
+          out
+        }))
+      }
+    } else out.foreach <- foreach::"%dopar%"(foreach::foreach(h=ngrid:1,stream=streams[ngrid:1],.combine=cbind,.verbose=F),{
       withRNGStream(stream, {
         j=grid.dim[1]-(h-1)%%grid.dim[1]
         i=grid.dim[2]-((h-1)-(h-1)%%grid.dim[1])/grid.dim[1]
@@ -365,7 +391,7 @@ treatSens <- function(formula,         #formula: assume treatment is 1st term on
     trt.s2[,,] <- aperm(out8,c(3,2,1))[,,]
   } else {
     #one random stream per cell and draw, from the seed alone, so a draw does not depend on its worker
-    if(!is.null(core)) streams <- rngStreams(seed, grid.dim[1]*grid.dim[2]*nsim)
+    streams <- rngStreams(seed, grid.dim[1]*grid.dim[2]*nsim)
     stream = NULL #included for R CMD check
     for(i in grid.dim[2]:1) {
       for(j in grid.dim[1]:1) {
@@ -376,8 +402,8 @@ treatSens <- function(formula,         #formula: assume treatment is 1st term on
         
         if(is.null(core)){
           for(k in 1:nsim){
-            fit.sens = fit.treatSens(sensParam, Y, Z, Y.res, Z.res, X, zY, zZ, v_Y, v_Z, theta, control.fit)
-            control.fit$p = fit.sens$p
+            fit.sens = withRNGStream(streams[[(cell-1)*nsim+k]],
+              fit.treatSens(sensParam, Y, Z, Y.res, Z.res, X, zY, zZ, v_Y, v_Z, theta, control.fit))
             sens.coef[i,j,k] <- fit.sens$sens.coef
             sens.se[i,j,k] <- fit.sens$sens.se
             zeta.y[i,j,k] <- fit.sens$zeta.y
