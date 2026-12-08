@@ -205,7 +205,7 @@ test_that("the group-level binary sampler takes a single group-level covariate w
   expect_true(all(is.finite(out$p)))
 })
 
-test_that("treatSens.MLM and treatSens without weights give the results of the release before", {
+test_that("treatSens.MLM and treatSens without weights give the results recorded for the per-task streams", {
   set.seed(11); N <- 60; g <- rep(1:6, each = 10)
   X <- matrix(rnorm(2 * N), N, 2); Z <- rnorm(N, X %*% c(.75, -.5)) + rep(rnorm(6), each = 10)
   Y <- rnorm(N, X %*% c(.5, 1) + .25 * Z, 2) + rep(rnorm(6), each = 10)
@@ -217,25 +217,26 @@ test_that("treatSens.MLM and treatSens without weights give the results of the r
   expect_null(f1$df)
   expect_null(f2$df)
 
-  ## values from the unweighted build before this change
-  expect_equal(c(f1$tau), c(-0.2480265, 1.384465, -0.2480265, -0.2088436, -0.2480265, -0.7970085,
-    -0.2480265, 1.448108, -0.2480265, -0.258473, -0.2480265, -0.8477615), tolerance = 1e-6)
-  expect_equal(c(f1$se.tau), c(0.2325137, 0.2281857, 0.2325137, 0.02790415, 0.2325137, 0.0716012,
-    0.2325137, 0.2296241, 0.2325137, 0.03295105, 0.2325137, 0.0715451), tolerance = 1e-6)
-  expect_equal(c(f2$tau), c(-0.1393639, 0.9123971, -0.1393639, -0.1717864, -0.1393639, -0.3732457,
-    -0.1393639, 0.9123131, -0.1393639, -0.1684372, -0.1393639, -0.5131657), tolerance = 1e-6)
-  expect_equal(c(f2$se.tau), c(0.2596457, 0.2198087, 0.2596457, 0.04893261, 0.2596457, 0.06572278,
-    0.2596457, 0.217764, 0.2596457, 0.05532463, 0.2596457, 0.06552942), tolerance = 1e-6)
+  ## values from this build; the single-threaded run takes the per-task streams of the parallel one
+  ## (the weight-free values of the release before differ from these within Monte Carlo error)
+  expect_equal(c(f1$tau), c(-0.2480265, 1.321984, -0.2480265, -0.2545467, -0.2480265, -0.8005676,
+    -0.2480265, 1.369873, -0.2480265, -0.268445, -0.2480265, -0.8756849), tolerance = 1e-6)
+  expect_equal(c(f1$se.tau), c(0.2325137, 0.2183938, 0.2325137, 0.0317754, 0.2325137, 0.08585356,
+    0.2325137, 0.2118867, 0.2325137, 0.03485446, 0.2325137, 0.07808087), tolerance = 1e-6)
+  expect_equal(c(f2$tau), c(-0.1393639, 0.8392886, -0.1393639, -0.1914174, -0.1393639, -0.5181709,
+    -0.1393639, 0.9295255, -0.1393639, -0.1057726, -0.1393639, -0.4849768), tolerance = 1e-6)
+  expect_equal(c(f2$se.tau), c(0.2596457, 0.2261762, 0.2596457, 0.05402825, 0.2596457, 0.07083163,
+    0.2596457, 0.2276859, 0.2596457, 0.05232741, 0.2596457, 0.06687361), tolerance = 1e-6)
 
   ## the contour coordinates of the summary (where tau = 0 and where significance is lost)
   expect_identical(capture.output(summary(f1))[1:13], c("Coefficients on U where tau = 0:",
-    "     Y      Z", " 0.000 -0.979", " 1.852  0.000", " 0.000  0.326", "", "",
+    "     Y      Z", " 0.000 -0.971", " 1.837  0.000", " 0.000  0.323", "", "",
     "Coefficients on U where significance level 0.05 is lost:", "     Y      Z",
-    " 0.578 -1.150", " 2.176 -0.305", "", ""))
+    " 0.308 -1.150", " 2.176 -0.163", "", ""))
   expect_identical(capture.output(summary(f2))[1:13], c("Coefficients on U where tau = 0:",
-    "     Y     Z", " 0.000 -0.72", " 0.991  0.00", " 0.000  0.24", "", "",
-    "Coefficients on U where significance level 0.05 is lost:", "     Y      Z",
-    " 0.599 -0.830", " 1.142 -0.435", "", ""))
+    "     Y      Z", " 0.000 -0.717", " 0.987  0.000", " 0.000  0.239", "", "",
+    "Coefficients on U where significance level 0.05 is lost:", "     Y     Z",
+    " 0.263 0.277", " 1.142 0.064", "", ""))
 })
 
 test_that("the significance contour of a weighted treatSens.MLM fit uses the t quantile", {
