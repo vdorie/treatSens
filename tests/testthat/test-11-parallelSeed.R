@@ -410,7 +410,8 @@ test_that("a draw that fails the bound in a row is NA, with a warning naming the
   expect_match(fit$failure, "sampler failed")
   expect_identical(calls$n, bound)
 
-  ## from the public function: every draw is NA, the run finishes, and each draw warns once
+  ## from the public function: every draw is NA, the run finishes, and one warning names the
+  ## first five of the six cells with their counts, and the last error
   calls$n <- 0L
   warnings <- character()
   fit <- withCallingHandlers(
@@ -425,10 +426,11 @@ test_that("a draw that fails the bound in a row is NA, with a warning naming the
   nDraws <- length(fit$tau)
   expect_identical(nDraws, 12L)
   expect_identical(calls$n, bound * nDraws)
-  failed <- grep("is NA: the draw of U failed", warnings, value = TRUE)
-  expect_length(failed, nDraws)
-  expect_true(all(grepl("zeta.y = .* and zeta.z = .*sampler failed", failed)))
-  expect_length(unique(failed), nDraws)
+  failed <- grep("times in a row and are NA", warnings, value = TRUE)
+  expect_length(failed, 1L)
+  expect_match(failed, "in 6 grid cells: zeta.y = [^;]*, zeta.z = [^;]* [(]2 of 2[)]; ")
+  expect_match(failed, "; and 1 more. The last error: sampler failed", fixed = TRUE)
+  expect_length(gregexpr("zeta.y = ", failed, fixed = TRUE)[[1L]], 5L)
 
   ## the models fit with the draws, when no draw can be fit
   calls$n <- 0L
@@ -444,13 +446,20 @@ test_that("a draw that fails the bound in a row is NA, with a warning naming the
   expect_identical(calls$n, bound)
 })
 
-test_that("failed draws come back from the cells and are warned for in the main process, one each", {
-  ## cells are fit from the last (h = ngrid) to the first; the second of these has a failed draw 2
-  failures <- list(c(NA, NA), c(NA, "boom"))
-  grid.dim <- c(2L, 1L)
-  expect_warning(treatSens:::warnFailedDraws(failures, 2L, grid.dim, zetaY = 0.25, zetaZ = c(1, 2)),
-                 "draw 2 of the grid cell with zeta.y = 0.25 and zeta.z = 2 is NA.*boom")
-  expect_silent(treatSens:::warnFailedDraws(list(c(NA_character_, NA_character_)), 1L, c(1L, 1L), 0, 0))
+test_that("failed draws are warned for once, with the cells, their counts and the last error", {
+  ## cells are fit from the last (h = ngrid) to the first
+  warn <- function(failures, grid.dim, nsim, zetaY, zetaZ)
+    treatSens:::warnFailedDraws(failures, prod(grid.dim), grid.dim, zetaY, zetaZ, nsim)
+  expect_warning(warn(list(c(NA, NA), c(NA, "boom")), c(2L, 1L), 2L, 0.25, c(1, 2)),
+                 "NA in 1 grid cell: zeta.y = 0.25, zeta.z = 2 (1 of 2). The last error: boom", fixed = TRUE)
+  expect_silent(warn(list(c(NA_character_, NA_character_)), c(1L, 1L), 2L, 0, 0))
+
+  ## more than five cells: the first five, then the number left, and the error of the last cell fit
+  failures <- lapply(1:7, function(i) c(NA, paste("error", i)))
+  w <- tryCatch(warn(failures, c(7L, 1L), 2L, 0.5, 1:7), warning = conditionMessage)
+  expect_match(w, "NA in 7 grid cells: ", fixed = TRUE)
+  expect_match(w, "zeta.z = 1 (1 of 2); zeta.y = 0.5, zeta.z = 2 (1 of 2); zeta.y = 0.5, zeta.z = 3 (1 of 2); zeta.y = 0.5, zeta.z = 4 (1 of 2); zeta.y = 0.5, zeta.z = 5 (1 of 2); and 2 more. The last error: error 7",
+               fixed = TRUE)
 })
 
 test_that("the treatment model failing on a draw is drawn again, with the draws it failed on", {

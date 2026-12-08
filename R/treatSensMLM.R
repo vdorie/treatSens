@@ -395,7 +395,7 @@ treatSens.MLM <- function(formula,         #formula: assume treatment is 1st ter
     })
     #workers cannot warn the caller, so the failed draws come back with the results
     out.foreach <- do.call(cbind, lapply(cells, `[[`, "out"))
-    warnFailedDraws(lapply(cells, `[[`, "failure"), ngrid, grid.dim, zetaY, zetaZ)
+    warnFailedDraws(lapply(cells, `[[`, "failure"), ngrid, grid.dim, zetaY, zetaZ, nsim)
     out1 <- out2 <- out3 <- out4 <- out5 <- out6 <- out7 <- out8 <- numeric(ngrid*nsim)
     out1 <- out.foreach[1,]
     out2 <- out.foreach[2,]
@@ -567,20 +567,30 @@ naFit <- function(p = NULL, failure = NULL)
   fit
 }
 
-## One warning for each draw of U that failed maxDrawFailures times in a row and is NA,
-## naming its grid cell and the last error. failures has one character vector per
-## cell, in the order the cells are fit (h = ngrid down to 1), NA for a draw that did not fail.
-warnFailedDraws <- function(failures, ngrid, grid.dim, zetaY, zetaZ)
+## One warning for a run in which draws of U failed maxDrawFailures times in a row and are NA:
+## the first five grid cells with such draws, each with its count out of nsim, and the last
+## error. failures has one character vector per cell, in the order the cells are fit
+## (h = ngrid down to 1), NA for a draw that did not fail.
+warnFailedDraws <- function(failures, ngrid, grid.dim, zetaY, zetaZ, nsim)
 {
-  for (index in seq_along(failures)) {
+  counts <- vapply(failures, function(f) sum(!is.na(f)), 0L)
+  cells <- which(counts > 0L)
+  if (length(cells) == 0L) return(invisible())
+  describe <- function(index) {
     h <- ngrid - index + 1L
     j <- grid.dim[1] - (h - 1L) %% grid.dim[1]
     i <- grid.dim[2] - ((h - 1L) - (h - 1L) %% grid.dim[1]) / grid.dim[1]
-    for (k in which(!is.na(failures[[index]])))
-      warning("draw ", k, " of the grid cell with zeta.y = ", signif(zetaY[i], 4L), " and zeta.z = ",
-              signif(zetaZ[j], 4L), " is NA: the draw of U failed ", maxDrawFailures,
-              " times in a row, the last time with: ", failures[[index]][k], call. = FALSE)
+    paste0("zeta.y = ", signif(zetaY[i], 4L), ", zeta.z = ", signif(zetaZ[j], 4L),
+           " (", counts[index], " of ", nsim, ")")
   }
+  shown <- cells[seq_len(min(5L, length(cells)))]
+  messages <- unlist(failures[cells])
+  messages <- messages[!is.na(messages)]
+  last <- messages[length(messages)]
+  warning("draws of U failed ", maxDrawFailures, " times in a row and are NA in ", length(cells),
+          " grid cell", if (length(cells) > 1L) "s", ": ", paste(vapply(shown, describe, ""), collapse = "; "),
+          if (length(cells) > length(shown)) paste0("; and ", length(cells) - length(shown), " more"),
+          ". The last error: ", last, call. = FALSE)
 }
 
 fit.treatSens.mlm <- function(sensParam, Y, Z, Y.res, Z.res, X, W, zetaY, zetaZ, v_Y, v_Z, theta, control.fit) {
