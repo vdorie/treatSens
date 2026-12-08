@@ -1,4 +1,4 @@
-context("treatSens binary-treatment draws of U that fail")
+context("treatSens draws of U that fail")
 
 set.seed(1)
 nObs <- 150
@@ -39,5 +39,16 @@ test_that("a draw of U that fails without covariates is NA with a warning", {
   expect_warning(fit <- treatSens(Y ~ Z, trt.family = binomial(link = "probit"), data = binData,
                                   nsim = 2, grid.dim = c(2, 2), seed = 3),
                  "draws of U failed")
+  expect_true(all(is.na(fit$tau)))
+})
+
+test_that("a draw of U that fails under a continuous treatment is NA with the same warning", {
+  set.seed(2)
+  contX <- rnorm(nObs)
+  contData <- data.frame(Z = rnorm(nObs, contX), X1 = contX)
+  contData$Y <- rnorm(nObs, contX + .25 * contData$Z)
+  failAfterRange("contYZU")
+  expect_warning(fit <- treatSens(Y ~ Z + X1, data = contData, nsim = 2, grid.dim = c(2, 2), seed = 3),
+                 "8 of 8 draws of U failed")
   expect_true(all(is.na(fit$tau)))
 })

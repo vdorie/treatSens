@@ -431,7 +431,7 @@ treatSens <- function(formula,         #formula: assume treatment is 1st term on
     }
   }
   
-  if (U.model == "binomial" && anyNA(sens.coef))
+  if (anyNA(sens.coef))
     warning(sum(is.na(sens.coef)), " of ", length(sens.coef),
             " draws of U failed and are NA in the results.")
 
