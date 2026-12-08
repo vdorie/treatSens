@@ -431,6 +431,10 @@ treatSens <- function(formula,         #formula: assume treatment is 1st term on
     }
   }
   
+  if (U.model == "binomial" && anyNA(sens.coef))
+    warning(sum(is.na(sens.coef)), " of ", length(sens.coef),
+            " draws of U failed and are NA in the results.")
+
   if(!is.null(X)) {
     result <- list(model.type = "GLM", sensParam = sensParam, tau = sens.coef, se.tau = sens.se, 
                    sp.z = zeta.z, sp.y = zeta.y, 
@@ -488,8 +492,13 @@ fit.treatSens <- function(sensParam, Y, Z, Y.res, Z.res, X, zetaY, zetaZ,v_Y, v_
       stop("only probit link is allowed")
     }
 
-    U <- out.contYbinaryZU$U
-    p <- out.contYbinaryZU$p
+    ## a failed draw is NA, as a failed draw of U is below
+    if (inherits(out.contYbinaryZU, "try-error")) {
+      U <- out.contYbinaryZU
+    } else {
+      U <- out.contYbinaryZU$U
+      p <- out.contYbinaryZU$p
+    }
   }
   
   if (!inherits(U, "try-error")) {
