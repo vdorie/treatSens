@@ -559,17 +559,27 @@ test_that("treatSens.MLM with a binary U reproduces under a seed on two cores", 
   expect_identical(fitBinaryMLM(core = 2)$tau, first$tau)
 })
 
-test_that("treatSens.BART reproduces under a seed on two threads", {
-  skip_on_os("windows")  # Windows would run the slabs on a socket cluster; elsewhere they are forked
-  skip_if_not_installed("parallel")
-
-  fitBART <- function()
-    treatSens.BART(Y ~ Z + age, trt.model = probitEM, data = binData, nsim = 3, nburn = 1,
+test_that("treatSens.BART gives the same grid under a seed at any thread count and on either worker route", {
+  ## the bart treatment model puts the null fit's chains on threads too
+  fitBART <- function(nthreads, seed = 1234)
+    treatSens.BART(Y ~ Z + age, trt.model = bart(ntree = 10), data = binData, nsim = 3, nburn = 1,
                    spy.range = c(0, 2), spz.range = c(-2, 2), grid.dim = c(2, 2),
-                   standardize = FALSE, nthreads = 2)
-  first <- fitBART()
+                   standardize = FALSE, nthreads = nthreads, seed = seed)
+  draws <- c("tau", "se.tau", "tau0")
+  first <- fitBART(1)
+  expect_gte(dim(first$tau)[2L], 2L)
   expect_true(all(is.finite(first$tau)))
-  expect_identical(fitBART()$tau, first$tau)
+  expect_identical(fitBART(1)[draws], first[draws])
+  expect_false(identical(fitBART(1, seed = 5)$tau, first$tau))
+
+  ## Windows runs two workers as a socket cluster, kept out of routine CRAN checks
+  if (.Platform$OS.type != "windows")
+    expect_identical(fitBART(2)[draws], first[draws])
+
+  skip_on_cran()
+  skip_if_not(packageVersion("testthat") >= "3.2.0")
+  local_mocked_bindings(useSocketCluster = function() TRUE, .package = "treatSens")
+  expect_identical(fitBART(2)[draws], first[draws])
 })
 
 test_that("treatSens.BART reads the caller's generator state without finding it invalid", {
@@ -579,7 +589,8 @@ test_that("treatSens.BART reads the caller's generator state without finding it 
   ## the sampler matches its generator to the kinds in .Random.seed[1], a code that carries the
   ## uniform and normal kinds in its low digits and, above them, the sample kind and, in R-devel, the
   ## binomial kind (R-devel's default state starts at 110403); only the first two are the sampler's
-  ## to check, so no code that R itself accepts may be reported as invalid
+  ## to check, so no code that R itself accepts may be reported as invalid. The grid's columns run
+  ## on L'Ecuyer-CMRG streams that pin the other kinds, whatever the caller's generator
   fitBART <- function()
     treatSens.BART(Y ~ Z + age, trt.model = probitEM, data = binData, nsim = 2, nburn = 1,
                    spy.range = c(0, 2), spz.range = c(-2, 2), grid.dim = c(2, 2),

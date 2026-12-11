@@ -185,50 +185,55 @@ makeBartSampler <- function(specs)
 
 samplerPointer <- function(sampler) if (is.null(sampler)) NULL else sampler$getPointer()
 
-## One contiguous zeta.z column-slab of the sensitivity grid, run in a worker.
-## Seeds R's RNG deterministically first: the confounder generator is seeded
-## from R's stream inside the C driver and the outcome / propensity BART chains
-## are seeded from that same stream when their samplers are created, so a fixed
-## per-chunk seed makes the slab reproducible without any per-thread RNG
-## injection (which the flat C API drops). The samplers are built in the worker,
-## after the seed is set, and never crossed a fork or a socket connection.
-fitSensitivityChunk <- function(seed, Y, Z, X, X.test, zetaY, zetaZ, theta,
-                                est.type, treatmentModel, control, verbose,
-                                outcomeSpecs, propSpecs)
-{
-  set.seed(seed)
-  outcomeSampler <- makeBartSampler(outcomeSpecs)
-  propSampler <- makeBartSampler(propSpecs)
-  .Call("treatSens_fitSensitivityAnalysis",
-        Y, Z, X,
-        X.test,
-        zetaY, zetaZ,
-        theta, est.type, treatmentModel,
-        control, verbose,
-        samplerPointer(outcomeSampler), samplerPointer(propSampler))
-}
-
-## Fan the column-slabs out across workers: forked processes on Unix/macOS, a
-## socket cluster on Windows (no fork). Each worker is single-threaded; the
-## enclosing frame's bindings are what the closure serializes to socket workers,
-## so keep them exactly the slab inputs.
-runSensitivityChunks <- function(colGroups, chunkSeeds, Y, Z, X, X.test, zetaY, zetaZ,
-                                 theta, est.type, treatmentModel, control, verbose,
+## One zeta.z column of the sensitivity grid, its own chain, run on its own
+## random stream: the confounder generator is seeded from R's stream inside the
+## C driver and the outcome / propensity BART chains are seeded from that same
+## stream when their samplers are created, so the stream alone fixes the
+## column's draws, in whichever process it runs. The samplers are built after
+## the stream is set and never cross a fork or a socket connection.
+fitSensitivityColumn <- function(stream, Y, Z, X, X.test, zetaY, zetaZ, theta,
+                                 est.type, treatmentModel, control, verbose,
                                  outcomeSpecs, propSpecs)
 {
-  worker <- function(k)
-    fitSensitivityChunk(chunkSeeds[k], Y, Z, X, X.test, zetaY, zetaZ[colGroups[[k]]],
-                        theta, est.type, treatmentModel, control, verbose,
-                        outcomeSpecs, propSpecs)
+  withRNGStream(stream, {
+    outcomeSampler <- makeBartSampler(outcomeSpecs)
+    propSampler <- makeBartSampler(propSpecs)
+    .Call("treatSens_fitSensitivityAnalysis",
+          Y, Z, X,
+          X.test,
+          zetaY, zetaZ,
+          theta, est.type, treatmentModel,
+          control, verbose,
+          samplerPointer(outcomeSampler), samplerPointer(propSampler))
+  })
+}
 
-  ks <- seq_along(colGroups)
-  if (.Platform$OS.type == "windows") {
-    cl <- parallel::makeCluster(length(colGroups))
+## Windows has no fork, so its workers are a socket cluster.
+useSocketCluster <- function() .Platform$OS.type == "windows"
+
+## Runs the columns on up to n.thread single-threaded workers: in this process
+## for one, else forked processes, or a socket cluster where useSocketCluster().
+## The enclosing frame's bindings are what the closure serializes to socket
+## workers, so keep them exactly the column inputs.
+runSensitivityColumns <- function(n.thread, streams, Y, Z, X, X.test, zetaY, zetaZ,
+                                  theta, est.type, treatmentModel, control, verbose,
+                                  outcomeSpecs, propSpecs)
+{
+  worker <- function(k)
+    fitSensitivityColumn(streams[[k]], Y, Z, X, X.test, zetaY, zetaZ[k],
+                         theta, est.type, treatmentModel, control, verbose,
+                         outcomeSpecs, propSpecs)
+
+  ks <- seq_along(zetaZ)
+  numWorkers <- min(n.thread, length(ks))
+  if (numWorkers <= 1L) return(lapply(ks, worker))
+  if (useSocketCluster()) {
+    cl <- parallel::makeCluster(numWorkers)
     on.exit(parallel::stopCluster(cl))
     parallel::clusterEvalQ(cl, requireNamespace("treatSens", quietly = TRUE))
     parallel::parLapply(cl, ks, worker)
   } else {
-    parallel::mclapply(ks, worker, mc.cores = length(colGroups))
+    parallel::mclapply(ks, worker, mc.cores = numWorkers, mc.set.seed = FALSE)
   }
 }
 
@@ -267,63 +272,23 @@ cibart <- function(Y, Z, X, X.test,
                                n.sim = 1L, n.burn = 0L, leaf.prior = leafPrior)
   }
 
-  numZetaZ <- length(zetaZ)
+  ## one chain per zeta.z column, each on its own stream, so the grid does not
+  ## depend on n.thread, which only decides how many columns run at once; the
+  ## streams' seed is one draw from R's generator, the same at any n.thread
   n.thread <- if (is.null(control$n.thread) || is.na(control$n.thread)) 1L else as.integer(control$n.thread)
-  nChunks  <- min(n.thread, numZetaZ)
-  ## R-level parallelism forks the grid; the flat C API drives BART on the main
-  ## R thread only, so Windows without fork uses a socket cluster instead
-  forkable <- requireNamespace("parallel", quietly = TRUE)
-
-  ## sequential path (also the default): one call runs the whole grid as a single
-  ## warm-started chain - the most burn-in-efficient arrangement, and identical
-  ## to the pre-parallel behavior so its draws are unchanged
-  if (nChunks <= 1L || !forkable) {
-    if (nChunks > 1L && !forkable && verbose)
-      cat("parallel grid evaluation needs the 'parallel' package; running sequentially\n")
-    outcomeSampler <- makeBartSampler(outcomeSpecs)
-    propSampler <- makeBartSampler(propSpecs)
-    return(.Call("treatSens_fitSensitivityAnalysis",
-                 Y, Z, X,
-                 X.test,
-                 zetaY, zetaZ,
-                 theta, est.type, treatmentModel,
-                 control, verbose,
-                 samplerPointer(outcomeSampler), samplerPointer(propSampler)))
-  }
-
-  ## contiguous zeta.z slabs keep each worker's sub-grid adjacent, so the cheap
-  ## warm-started cell-switches inside the C driver still apply within a slab
-  colGroups <- parallel::splitIndices(numZetaZ, nChunks)
-  colGroups <- colGroups[lengths(colGroups) > 0L]
-
-  ## one seed per slab, drawn from the (deterministic) parent stream: reproducible
-  ## for a fixed nthreads + seed, though different from the sequential draws and
-  ## from other nthreads values because each slab warm-starts its own chain
-  chunkSeeds <- sample.int(.Machine$integer.max, length(colGroups))
-
-  chunkControl <- control
-  chunkControl$n.thread <- 1L
-
-  results <- runSensitivityChunks(colGroups, chunkSeeds, Y, Z, X, X.test, zetaY, zetaZ,
-                                  theta, est.type, treatmentModel, chunkControl, verbose,
-                                  outcomeSpecs, propSpecs)
+  streams <- rngStreams(sample.int(.Machine$integer.max, 1L), length(zetaZ))
+  results <- runSensitivityColumns(n.thread, streams, Y, Z, X, X.test, zetaY, zetaZ,
+                                   theta, est.type, treatmentModel, control, verbose,
+                                   outcomeSpecs, propSpecs)
 
   ok <- vapply(results, function(r) is.list(r) && !is.null(r$sens.coef), logical(1))
   if (!all(ok))
     stop("parallel sensitivity grid evaluation failed in ", sum(!ok), " of ", length(ok),
-         " chunk(s); rerun with nthreads = 1 to diagnose")
+         " column(s); rerun with nthreads = 1 to diagnose")
 
-  ## reassemble the slabs into the single-call layout so the caller is oblivious:
-  ## sens.coef is [n.sim, numZetaY, numZetaZ], sens.se is [numZetaY, numZetaZ]
-  nsim     <- control$n.sim
-  numZetaY <- length(zetaY)
-  sens.coef <- array(0.0, dim = c(nsim, numZetaY, numZetaZ))
-  sens.se   <- array(0.0, dim = c(numZetaY, numZetaZ))
-  for (k in seq_along(colGroups)) {
-    cols <- colGroups[[k]]
-    sens.coef[, , cols] <- results[[k]]$sens.coef
-    sens.se[, cols]     <- results[[k]]$sens.se
-  }
-
-  list(sens.coef = sens.coef, sens.se = sens.se)
+  ## the columns in the single-call layout: sens.coef is [n.sim, numZetaY,
+  ## numZetaZ], sens.se is [numZetaY, numZetaZ]
+  list(sens.coef = array(unlist(lapply(results, `[[`, "sens.coef")),
+                         c(control$n.sim, length(zetaY), length(zetaZ))),
+       sens.se = matrix(unlist(lapply(results, `[[`, "sens.se")), length(zetaY)))
 }

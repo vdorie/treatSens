@@ -85,8 +85,8 @@ treatSens.BART <- function(formula,                # formula: assume treatment i
     warning("seed changed by coercion from double; supply an integer to be precise")
   set.seed(seed)
 
-  # nthreads: NULL guesses the available cores and evaluates the grid in parallel
-  # over zeta.z slabs (see cibart); nthreads = 1 forces sequential evaluation
+  # nthreads: NULL guesses the available cores and runs the grid's zeta.z columns
+  # in parallel (see cibart); nthreads = 1 runs them sequentially
   if (!is.null(nthreads)) {
     if (!is.numeric(nthreads) || length(nthreads) != 1L || anyNA(nthreads))
       stop("nthreads must be NULL or a single positive integer")

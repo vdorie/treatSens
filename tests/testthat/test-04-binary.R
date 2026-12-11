@@ -106,8 +106,8 @@ test_that("treatSens.BART evaluates the grid in parallel with a finite result", 
   expect_is(out.par, "sensitivity")
   # gate the numbers, not just the class: the NA-poisoning failure mode showed a
   # valid "sensitivity" object with an all-NA grid, so assert the grid is finite.
-  # zeta.z is bumped to an odd count to bracket 0, so nthreads = 2 partitions a
-  # >= 2 column grid into two slabs - a genuine parallel run
+  # zeta.z is bumped to an odd count to bracket 0, so nthreads = 2 runs a >= 2
+  # column grid's columns on two workers - a genuine parallel run
   expect_length(dim(out.par$tau), 3L)
   expect_gte(dim(out.par$tau)[2L], 2L)
   expect_identical(dim(out.par$tau)[3L], 3L)
