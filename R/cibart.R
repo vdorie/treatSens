@@ -219,10 +219,13 @@ runSensitivityColumns <- function(n.thread, streams, Y, Z, X, X.test, zetaY, zet
                                   theta, est.type, treatmentModel, control, verbose,
                                   outcomeSpecs, propSpecs)
 {
-  worker <- function(k)
+  ## the C driver numbers cells within the column it is given
+  worker <- function(k) {
+    if (verbose) cat("zeta.z column ", k, " of ", length(zetaZ), "\n", sep = "")
     fitSensitivityColumn(streams[[k]], Y, Z, X, X.test, zetaY, zetaZ[k],
                          theta, est.type, treatmentModel, control, verbose,
                          outcomeSpecs, propSpecs)
+  }
 
   ks <- seq_along(zetaZ)
   numWorkers <- min(n.thread, length(ks))
@@ -253,7 +256,7 @@ cibart <- function(Y, Z, X, X.test,
   }
 
   ## the dbarts spec triples depend only on the data (X, Y, Z, X.test), not on
-  ## the sensitivity parameters, so build them once and share across grid chunks
+  ## the sensitivity parameters, so build them once and share them across the grid's columns
 
   ## outcome BART: predictors [X Z], counterfactual test matrix X.test, response Y
   outcomeSpecs <- makeBartSpecs(cbind(X, Z), as.double(Y), X.test, binary = FALSE,

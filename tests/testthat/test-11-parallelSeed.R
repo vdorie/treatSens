@@ -582,6 +582,34 @@ test_that("treatSens.BART gives the same grid under a seed at any thread count a
   expect_identical(fitBART(2)[draws], first[draws])
 })
 
+test_that("each zeta.z column of a BART grid takes the stream of its place, and the caller's generator after the call does not depend on nthreads", {
+  oldKind <- RNGkind()
+  on.exit(restoreRNG(oldKind))
+
+  X <- matrix(binData$age)
+  X.test <- cbind(X, 1 - binData$Z)
+  control <- treatSens:::cibartControl(n.sim = 3L, n.burn.init = 2L, n.thin = 2L, n.thread = 1L)
+  grid <- function(zetaZ) {
+    set.seed(7)
+    treatSens:::cibart(binData$Y, as.double(binData$Z), X, X.test, zetaY = c(0, 1), zetaZ = zetaZ, theta = 0.5,
+                       est.type = "ATE", treatmentModel = "probitEM", control = control)$sens.coef
+  }
+  both <- grid(c(-1, 1))
+  expect_identical(grid(c(-1, 0.5))[, , 1L], both[, , 1L])
+  expect_identical(grid(c(0.25, 1))[, , 2L], both[, , 2L])
+  same <- grid(c(-1, -1))
+  expect_false(identical(same[, , 1L], same[, , 2L]))
+
+  skip_on_os("windows")  # two workers there are a socket cluster, kept out of routine CRAN checks
+  afterFit <- function(nthreads) {
+    treatSens.BART(Y ~ Z + age, trt.model = probitEM, data = binData, nsim = 2, nburn = 1,
+                   spy.range = c(0, 2), spz.range = c(-2, 2), grid.dim = c(2, 2),
+                   standardize = FALSE, nthreads = nthreads)
+    list(get(".Random.seed", envir = globalenv()), RNGkind())
+  }
+  expect_identical(afterFit(2), afterFit(1))
+})
+
 test_that("treatSens.BART reads the caller's generator state without finding it invalid", {
   oldKind <- RNGkind()
   on.exit(restoreRNG(oldKind))
