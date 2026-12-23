@@ -1,8 +1,9 @@
 context("a failure in the BART sampler")
 
 ## Every call the driver makes on a dbarts sampler returns a status; one that
-## failed is an error. An interrupted run is in test-08-interrupt.R. The calls
-## are reached through the driver itself, on samplers that refuse them.
+## failed is an error. A failed run, an interrupted one, is in
+## test-08-interrupt.R. The other calls are reached through the driver itself, on
+## samplers that refuse them.
 
 set.seed(1125)
 n <- 40
@@ -28,25 +29,10 @@ drive <- function(outcome = outcomeSampler(), propensity = NULL, zetaY = c(0, 1)
         control, FALSE, outcome$getPointer(),
         treatSens:::samplerPointer(propensity), PACKAGE = "treatSens")
 }
-## a sampler whose next run its sweep hook ends with 'value'
-hooked <- function(sampler, value) {
-  .Call("treatSens_testSweepHook", sampler$getPointer(), value, PACKAGE = "treatSens")
-  sampler
-}
 
 test_that("the driver runs on these samplers", {
   expect_equal(dim(drive()$sens.coef), c(2L, 2L, 1L))
   expect_equal(dim(drive(propensity = propensitySampler())$sens.coef), c(2L, 2L, 1L))
-})
-
-test_that("a failed run is an error", {
-  expect_error(drive(hooked(outcomeSampler(), -1L)), "sweep hook")
-  expect_error(drive(propensity = hooked(propensitySampler(), -1L)), "sweep hook")
-})
-
-test_that("a run stopped early is an error, its draws unused", {
-  expect_error(drive(hooked(outcomeSampler(), 1L)), "stopped before it finished")
-  expect_error(drive(propensity = hooked(propensitySampler(), 1L)), "stopped before it finished")
 })
 
 test_that("a refused value is an error", {

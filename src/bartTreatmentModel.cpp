@@ -11,8 +11,6 @@
 #define DBARTS_USE_STUBS
 #include <dbarts/dbarts.h>
 
-#include "runSampler.hpp"
-
 using std::size_t;
 
 namespace {
@@ -91,7 +89,7 @@ namespace {
     dbarts_results results = {};
     results.structSize = sizeof(results);
     results.train = scratch->zHat;
-    cibart::runSampler(scratch->fit, 0, 1, &results);
+    DBARTS_R_CHECK(dbarts_sampler_run(scratch->fit, 0, 1, &results));
 
     // a fit made with an offset carries the offset added in; subtract it to
     // recover the tree-only latent prediction

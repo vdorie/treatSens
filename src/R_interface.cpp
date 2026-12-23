@@ -336,21 +336,6 @@ namespace {
     return elmt;
   }
   
-  int sweepHookValue;
-
-  int returnSweepHookValue(void*, dbarts_chain_view*, size_t, int) { return sweepHookValue; }
-
-  // Test-only: registers on a sampler a sweep hook that returns valueExpr, so
-  // that a test can make the next run stop early (positive) or fail
-  // (negative).
-  SEXP testSweepHook(SEXP samplerExpr, SEXP valueExpr)
-  {
-    sweepHookValue = INTEGER(valueExpr)[0];
-    DBARTS_R_CHECK(dbarts_sampler_setSweepHook(samplerFromExpr(samplerExpr, "the sampler"),
-                                               &returnSweepHookValue, NULL));
-    return R_NilValue;
-  }
-
   SEXP guessNumCores()
   {
     uint32_t numPhyiscalProcessors, numLogicalProcessors;
@@ -422,7 +407,6 @@ extern "C" {
     DEF_FUNC("treatSens_fitSensitivityAnalysis", fitSensitivityAnalysis, 13),
     DEF_FUNC("treatSens_guessNumCores", guessNumCores, 0),
     DEF_FUNC("treatSens_glmFit", glmFit, 5),
-    DEF_FUNC("treatSens_testSweepHook", testSweepHook, 2),
     {NULL, NULL, 0}
   };
 }

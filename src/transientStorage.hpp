@@ -2,11 +2,12 @@
 #define CIBART_TRANSIENT_STORAGE_HPP
 
 // Memory for the duration of one .Call, from R's transient storage (R_alloc):
-// R reclaims it when the call returns or is jumped out of. The dbarts entries
-// raise R errors - the run an interrupt, or a warning a handler turns into
-// one - as do the glm fit and the argument checks, and a raise longjmps past
-// every C++ frame without running a destructor or a delete, so what the
-// sensitivity analysis holds across those calls comes from here.
+// R reclaims it when the call returns or is jumped out of. A dbarts call that
+// fails or is interrupted is raised by the check on its status, a run also
+// jumps out on a warning a handler turns into an error, and the glm fit and the
+// argument checks raise. A raise longjmps past every C++ frame without running
+// a destructor or a delete, so what the sensitivity analysis holds across those
+// calls comes from here.
 
 #include <cstddef> // size_t
 #include <new> // placement new

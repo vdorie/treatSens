@@ -36,8 +36,6 @@
 #define DBARTS_USE_STUBS
 #include <dbarts/dbarts.h>
 
-#include "runSampler.hpp"
-
 #if __cplusplus < 201112L
 #  if defined(_WIN64) || SIZEOF_SIZE_T == 8
 #    define SIZE_T_SPECIFIER "%lu"
@@ -198,7 +196,7 @@ namespace {
       results.train = scratch.discardTrain;
       results.test  = numTestObservations > 0 ? scratch.discardTest : NULL;
 
-      runSampler(fit, 0, 1, &results);
+      DBARTS_R_CHECK(dbarts_sampler_run(fit, 0, 1, &results));
 
       conditionalGibbsUpdate(control, data, scratch, zetaY, zetaZ, results.train, sigmaDraw);
       DBARTS_R_CHECK(dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1));
@@ -209,7 +207,7 @@ namespace {
       results.train = trainStore + s * numObservations;
       results.test  = numTestObservations > 0 ? testStore + s * numTestObservations : NULL;
 
-      runSampler(fit, 0, 1, &results);
+      DBARTS_R_CHECK(dbarts_sampler_run(fit, 0, 1, &results));
 
       conditionalGibbsUpdate(control, data, scratch, zetaY, zetaZ, results.train, sigmaDraw);
       DBARTS_R_CHECK(dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1));

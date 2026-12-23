@@ -35,12 +35,13 @@ fitOnce <- function(treatmentModel, verbose = FALSE)
 }
 
 ## each sweep polls once per sampler: the outcome BART always, the propensity
-## BART too for a bart treatment model. Each count lands mid-way through the
-## grid's second cell, with the sweep loop's buffers live
+## BART too for a bart treatment model. Each count lands in the grid's second
+## cell, with the sweep loop's buffers live: the first of a pair in its burn-in
+## and the second among its kept sweeps, which are separate calls to the run
 cases <- list(
-  list(model = treatSens:::probitEM(),                      interruptAfterPolls = 12L),
-  list(model = treatSens:::probit(),                        interruptAfterPolls = 12L),
-  list(model = treatSens:::bart(ntree = 10, keepevery = 2), interruptAfterPolls = 20L))
+  list(model = treatSens:::probitEM(),                      polls = c(9L, 12L)),
+  list(model = treatSens:::probit(),                        polls = c(9L, 12L)),
+  list(model = treatSens:::bart(ntree = 10, keepevery = 2), polls = c(17L, 20L)))
 numCells <- 4L
 
 test_that("an interrupted analysis leaves a later one unaffected", {
@@ -51,25 +52,27 @@ test_that("an interrupted analysis leaves a later one unaffected", {
   for (case in cases) {
     before <- fitOnce(case$model)
 
-    ## the hook is process-wide, so it is disarmed whatever the fit did
-    output <- capture.output(interrupted <- local({
-      on.exit(countHooks(0L))
-      countHooks(case$interruptAfterPolls)
-      tryCatch(fitOnce(case$model, verbose = TRUE),
-               interrupt = function(cond) class(cond), error = conditionMessage)
-    }))
-    expect_equal(interrupted, c("interrupt", "condition"))
-    ## the interrupt landed inside the grid loop: after a cell completed and
-    ## before the last did
-    numCompleted <- sum(grepl("^Completed cell", output))
-    expect_true(numCompleted >= 1L && numCompleted < numCells)
+    for (polls in case$polls) {
+      ## the hook is process-wide, so it is disarmed whatever the fit did
+      output <- capture.output(interrupted <- local({
+        on.exit(countHooks(0L))
+        countHooks(polls)
+        tryCatch(fitOnce(case$model, verbose = TRUE),
+                 interrupt = function(cond) class(cond), error = conditionMessage)
+      }))
+      expect_equal(interrupted, c("interrupt", "condition"))
+      ## the interrupt landed inside the grid loop: after a cell completed and
+      ## before the last did
+      numCompleted <- sum(grepl("^Completed cell", output))
+      expect_true(numCompleted >= 1L && numCompleted < numCells)
 
-    ## collect what the jump left behind, the confounder generator's finalizer
-    ## and the samplers' among it
-    invisible(gc())
+      ## collect what the jump left behind, the confounder generator's finalizer
+      ## and the samplers' among it
+      invisible(gc())
 
-    after <- fitOnce(case$model)
-    expect_identical(after, before)
+      after <- fitOnce(case$model)
+      expect_identical(after, before)
+    }
   }
 })
 
