@@ -7,7 +7,11 @@ endif
 PTHREAD_CPPFLAGS=$(SHLIB_PTHREAD_FLAGS)
 PTHREAD_LIBS=$(SHLIB_PTHREAD_FLAGS)
 
-PKG_CPPFLAGS=-Iinclude $(PTHREAD_CPPFLAGS)
+# DBARTS_REQUIRE_EXACT_ABI: until dbarts 1.0-0 is released its header changes
+# under one version number, so a binary built against another header stops at
+# load and asks for a rebuild. Delete it at the 1.0-0 release: from then an
+# added function changes the token and breaks nothing here.
+PKG_CPPFLAGS=-Iinclude -DDBARTS_REQUIRE_EXACT_ABI $(PTHREAD_CPPFLAGS)
 PKG_LIBS= glm.a external.a misc.a rc.a $(LAPACK_LIBS) $(BLAS_LIBS) $(FLIBS) $(PTHREAD_LIBS)
 
 MkInclude = $(R_HOME)/etc${R_ARCH}/Makeconf

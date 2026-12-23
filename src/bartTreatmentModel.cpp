@@ -11,6 +11,8 @@
 #define DBARTS_USE_STUBS
 #include <dbarts/dbarts.h>
 
+#include "runSampler.hpp"
+
 using std::size_t;
 
 namespace {
@@ -61,8 +63,8 @@ namespace {
     // the probit sampler for the binary propensity model, created R-side (the
     // engine seeded its own chain RNG from R's stream there)
     scratch->fit = model.fit;
-    dbarts_sampler_setNumThreads(scratch->fit, 1);
-    dbarts_sampler_setVerbose(scratch->fit, 0, 100);
+    DBARTS_R_CHECK(dbarts_sampler_setNumThreads(scratch->fit, 1));
+    DBARTS_R_CHECK(dbarts_sampler_setVerbose(scratch->fit, 0, 100));
 
     return scratch;
   }
@@ -74,7 +76,7 @@ namespace {
       // releases the engine early; the R object that owns the handle outlives
       // this call and is dropped by its caller right after, and releases it
       // itself when collected if a raise skips this
-      if (scratch->fit != NULL) dbarts_sampler_destroy(scratch->fit);
+      if (scratch->fit != NULL) DBARTS_R_CHECK(dbarts_sampler_destroy(scratch->fit));
       scratch->fit = NULL;
     }
   }
@@ -84,12 +86,12 @@ namespace {
     Scratch* scratch = static_cast<Scratch*>(scratchPtr);
     size_t numObservations = scratch->numObservations;
 
-    dbarts_sampler_setOffset(scratch->fit, offset, 1);
+    DBARTS_R_CHECK(dbarts_sampler_setOffset(scratch->fit, offset, 1));
 
     dbarts_results results = {};
     results.structSize = sizeof(results);
     results.train = scratch->zHat;
-    dbarts_sampler_run(scratch->fit, 0, 1, &results);
+    cibart::runSampler(scratch->fit, 0, 1, &results);
 
     // a fit made with an offset carries the offset added in; subtract it to
     // recover the tree-only latent prediction

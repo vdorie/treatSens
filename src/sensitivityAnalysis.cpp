@@ -36,6 +36,8 @@
 #define DBARTS_USE_STUBS
 #include <dbarts/dbarts.h>
 
+#include "runSampler.hpp"
+
 #if __cplusplus < 201112L
 #  if defined(_WIN64) || SIZEOF_SIZE_T == 8
 #    define SIZE_T_SPECIFIER "%lu"
@@ -53,7 +55,7 @@ namespace {
   using namespace cibart;
 
   // Every buffer below is transient storage (transientStorage.hpp): a raise
-  // under dbarts_sampler_run or any other entry longjmps past these frames, so
+  // for a run or any other call on a sampler longjmps past these frames, so
   // nothing here owns heap memory or carries a destructor.
 
   // The plain configuration; the classic engine's in-C++ Control/Model/Data and
@@ -175,7 +177,7 @@ namespace {
 #endif
 
   // Runs one grid cell: numBurnIn discarded sweeps then numSimsPerCell recorded
-  // sweeps, each an explicit dbarts_sampler_run(fit, 0, 1, .) followed by the
+  // sweeps, each an explicit run of one sweep followed by the
   // driver's Gibbs update and a setResponse for the next sweep.
   void runGridCell(const Control& control, const Data& data, Scratch& scratch,
                    dbarts_sampler* fit, const GridCell& cell, size_t numBurnIn,
@@ -196,10 +198,10 @@ namespace {
       results.train = scratch.discardTrain;
       results.test  = numTestObservations > 0 ? scratch.discardTest : NULL;
 
-      dbarts_sampler_run(fit, 0, 1, &results);
+      runSampler(fit, 0, 1, &results);
 
       conditionalGibbsUpdate(control, data, scratch, zetaY, zetaZ, results.train, sigmaDraw);
-      dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1);
+      DBARTS_R_CHECK(dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1));
     }
 
     for (size_t s = 0; s < control.numSimsPerCell; ++s) {
@@ -207,10 +209,10 @@ namespace {
       results.train = trainStore + s * numObservations;
       results.test  = numTestObservations > 0 ? testStore + s * numTestObservations : NULL;
 
-      dbarts_sampler_run(fit, 0, 1, &results);
+      runSampler(fit, 0, 1, &results);
 
       conditionalGibbsUpdate(control, data, scratch, zetaY, zetaZ, results.train, sigmaDraw);
-      dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1);
+      DBARTS_R_CHECK(dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1));
     }
 
     size_t estimateOffset = cell.offset * control.numSimsPerCell;
@@ -287,8 +289,8 @@ namespace cibart {
 
     // the outcome sampler: gaussian family, created R-side once and continued
     // across cells via setResponse; force single-threaded, inline execution
-    dbarts_sampler_setNumThreads(fit, 1);
-    dbarts_sampler_setVerbose(fit, 0, 100);
+    DBARTS_R_CHECK(dbarts_sampler_setNumThreads(fit, 1));
+    DBARTS_R_CHECK(dbarts_sampler_setVerbose(fit, 0, 100));
 
     double* trainStore = allocateTransient<double>(numObservations * numSimsPerCell);
     double* testStore = numTestObservations > 0 ? allocateTransient<double>(numTestObservations * numSimsPerCell) : NULL;
@@ -304,8 +306,8 @@ namespace cibart {
     sampleConfounders(data, scratch);
     subtractConfounderFromResponse(data, scratch, gridCells[0].zetaY);
     double sigmaEstimate = estimateSigma(data, scratch);
-    dbarts_sampler_setSigma(fit, sigmaEstimate);
-    dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1);
+    DBARTS_R_CHECK(dbarts_sampler_setSigma(fit, sigmaEstimate));
+    DBARTS_R_CHECK(dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1));
 
     runGridCell(control, data, scratch, fit, gridCells[0], numInitialBurnIn,
                 trainStore, testStore, estimates, standardErrors);
@@ -318,7 +320,7 @@ namespace cibart {
       // simply change the response BART sees; the Gibbs update inside the cell
       // conditions on the new zetaY / zetaZ
       subtractConfounderFromResponse(data, scratch, gridCells[i].zetaY);
-      dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1);
+      DBARTS_R_CHECK(dbarts_sampler_setResponse(fit, scratch.yMinusZetaU, 1));
 
       runGridCell(control, data, scratch, fit, gridCells[i], numCellSwitchBurnIn,
                   trainStore, testStore, estimates, standardErrors);
@@ -339,7 +341,7 @@ namespace cibart {
     // engines when collected, and rngExpr's finalizer the generator
     releaseScratch(scratch);
     UNPROTECT(1); // rngExpr
-    dbarts_sampler_destroy(fit);
+    DBARTS_R_CHECK(dbarts_sampler_destroy(fit));
   }
 }
 

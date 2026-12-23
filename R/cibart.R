@@ -173,9 +173,9 @@ makeBartSpecs <- function(x, y, x.test, binary, n.trees, n.thin, n.sim, n.burn, 
   list(control = spec$control, model = spec$model, data = spec$data)
 }
 
-## Creates the sampler the C driver runs. dbarts.h declares no creation entry:
-## the engine is built here from the spec triple and the C side reads the handle
-## out of the object's external pointer with R_ExternalPtrAddr. The object is
+## Creates the sampler the C driver runs: the engine is built here from the spec
+## triple and the C side reads the handle out of the object's external pointer
+## with R_ExternalPtrAddr. The object is
 ## kept alive in the calling frame for as long as the .Call holds its pointer.
 makeBartSampler <- function(specs)
 {
