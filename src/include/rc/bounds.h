@@ -44,9 +44,6 @@ void rc_assertIntConstraints(SEXP x, const char* name, ...);
 void rc_assertDoubleConstraints(SEXP x, const char* name, ...);
 void rc_assertBoolConstraints(SEXP x, const char* name, ...);
 
-// TODO: write functions that don't throw errors, like ...
-// const char* rc_checkInts(SEXP x, ...);
-
 // Value constraints are matched in-order to dims themselves. A lack of length
 // constraint allows missing dims. RC_NA skips the dim, regardless of the value
 // (equiv to value >= 0). e.g.
@@ -57,6 +54,31 @@ void rc_assertBoolConstraints(SEXP x, const char* name, ...);
 //                          RC_VALUE | RC_EQ, (int) numCols,
 //                          RC_END);
 void rc_assertDimConstraints(SEXP x, const char* name, ...);
+
+// C++20 deprecates bit-wise operations on enums, so a C++ translation unit
+// takes constexpr constants instead; the enum arm below serves the C ones
+#if defined(__cplusplus) && __cplusplus > 201703L
+
+typedef unsigned char rc_constraintType;
+constexpr unsigned char RC_END    = 0x0;
+constexpr unsigned char RC_LENGTH = 0x1;
+constexpr unsigned char RC_VALUE  = 0x2;
+constexpr unsigned char RC_NA     = 0x3;
+
+typedef unsigned char rc_boundType;
+constexpr unsigned char RC_GT  = 0x04;
+constexpr unsigned char RC_LT  = 0x08;
+constexpr unsigned char RC_GEQ = 0x0C;
+constexpr unsigned char RC_LEQ = 0x10;
+constexpr unsigned char RC_EQ  = 0x14;
+constexpr unsigned char RC_NE  = 0x18;
+constexpr unsigned char RC_DEFAULT = 0x1C;
+
+typedef unsigned char rc_naAllowableType;
+constexpr unsigned char RC_YES = 0x04;
+constexpr unsigned char RC_NO  = 0x08;
+
+#else
 
 typedef enum {
   RC_END = 0x0,
@@ -79,6 +101,7 @@ typedef enum {
   RC_YES = 0x04,
   RC_NO = 0x08
 } rc_naAllowableType;
+#endif
 
 #ifdef __cplusplus
 }
